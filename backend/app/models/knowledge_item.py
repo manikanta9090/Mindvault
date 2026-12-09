@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import StrEnum
+from uuid import UUID
 
-from sqlalchemy import DateTime, Enum, Index, String, Text
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -47,6 +48,13 @@ class KnowledgeItem(Base):
     __tablename__ = "knowledge_items"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Nullable so databases created before authentication can be upgraded in
+    # place. Every item created through the API receives an owner.
+    user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+    )
     title: Mapped[str | None] = mapped_column(String(TITLE_MAX_LENGTH), nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     source_type: Mapped[SourceType] = mapped_column(
@@ -82,6 +90,7 @@ class KnowledgeItem(Base):
     )
 
     __table_args__ = (
+        Index("ix_knowledge_items_user_id", "user_id"),
         Index("ix_knowledge_items_status", "status"),
         Index("ix_knowledge_items_source_type", "source_type"),
         Index("ix_knowledge_items_created_at", "created_at"),

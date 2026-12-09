@@ -16,6 +16,7 @@ from app.models import ChunkStatus, KnowledgeChunk
 from app.services.rag import NO_RELEVANT_INFORMATION_ANSWER
 from app.services.retrieval import retrieve_chunks
 from app.services.vector_store import VectorStoreError
+from tests.auth_helpers import register
 from tests.phase44_helpers import KeywordEmbedder, index_item, settings_for
 from tests.rag_helpers import FakeLLMProvider
 
@@ -53,6 +54,7 @@ def test_embedding_failure_rolls_back_and_recovers(tmp_path: Path) -> None:
     app, embedder, _ = _seeded_app(tmp_path)
 
     with TestClient(app) as client:
+        register(client)
         app.state.embedder = _FailingEmbedder()
         created = client.post(
             "/ingest",
@@ -80,6 +82,7 @@ def test_chroma_write_failure_and_retry_keep_sqlite_and_chroma_consistent(tmp_pa
     app, embedder, _ = _seeded_app(tmp_path)
 
     with TestClient(app) as client:
+        register(client)
         failing_store = FailingUpsertStore(app.state.vector_store)
         app.state.vector_store = failing_store
         created = client.post(
@@ -125,6 +128,7 @@ def test_failed_chunks_are_never_valid_sources(tmp_path: Path) -> None:
     app.state.llm_provider = provider
 
     with TestClient(app) as client:
+        register(client)
         created = client.post(
             "/ingest",
             json={
@@ -166,6 +170,7 @@ def test_missing_groq_key_fails_query_only(tmp_path: Path) -> None:
     app.state.llm_provider = None
 
     with TestClient(app) as client:
+        register(client)
         assert client.get("/health").status_code == 200
         created = client.post(
             "/ingest",
@@ -187,6 +192,7 @@ def test_provider_timeout_and_failure_map_to_upstream_error(tmp_path: Path) -> N
     app.state.llm_provider = provider
 
     with TestClient(app) as client:
+        register(client)
         created = client.post(
             "/ingest",
             json={"title": "Node.js", "content": "Node.js is a runtime.", "source_type": "NOTE"},
@@ -209,6 +215,7 @@ def test_startup_and_shutdown_succeed_without_groq_credentials(tmp_path: Path) -
     app = create_app(settings_for(tmp_path))
 
     with TestClient(app) as client:
+        register(client)
         assert client.get("/health").status_code == 200
         assert client.get("/items").json()["total"] == 0
         assert client.post(

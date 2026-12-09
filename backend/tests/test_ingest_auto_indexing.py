@@ -13,6 +13,7 @@ from app.main import create_app
 from app.models import ChunkStatus, KnowledgeChunk, KnowledgeItem
 from app.services.indexing import index_knowledge_item
 from app.services.vector_store import VectorStoreError
+from tests.auth_helpers import register
 from tests.phase44_helpers import (
     FakeUrlFetcher,
     KeywordEmbedder,
@@ -63,6 +64,7 @@ def test_note_ingestion_automatically_indexes_and_enables_query(tmp_path: Path) 
     app.state.llm_provider = provider
 
     with TestClient(app) as client:
+        register(client)
         response = client.post(
             "/ingest",
             json={
@@ -105,6 +107,7 @@ def test_url_ingestion_automatically_indexes_with_original_metadata(
     source_url = "https://example.com/chroma"
 
     with TestClient(app) as client:
+        register(client)
         response = client.post(
             "/ingest",
             json={
@@ -137,6 +140,7 @@ def test_embedding_failure_preserves_item_and_reports_indexing_failure(tmp_path:
     app.state.embedder = FailingEmbedder()
 
     with TestClient(app) as client:
+        register(client)
         response = client.post(
             "/ingest",
             json={
@@ -167,6 +171,7 @@ def test_chromadb_failure_preserves_item_and_pending_chunks(tmp_path: Path) -> N
     app.state.embedder = KeywordEmbedder()
 
     with TestClient(app) as client:
+        register(client)
         failing_store = FailingUpsertStore(app.state.vector_store)
         app.state.vector_store = failing_store
         response = client.post(
@@ -206,6 +211,7 @@ def test_chromadb_failure_retry_is_idempotent(tmp_path: Path) -> None:
     app.state.embedder = embedder
 
     with TestClient(app) as client:
+        register(client)
         real_store = app.state.vector_store
         app.state.vector_store = FailingUpsertStore(real_store)
         first = client.post(
@@ -256,6 +262,7 @@ def test_missing_vector_store_preserves_item_without_crashing(tmp_path: Path) ->
     app.state.embedder = KeywordEmbedder()
 
     with TestClient(app) as client:
+        register(client)
         app.state.vector_store = None
         response = client.post(
             "/ingest",

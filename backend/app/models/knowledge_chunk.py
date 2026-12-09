@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import StrEnum
+from uuid import UUID
 
 from sqlalchemy import (
     DateTime,
@@ -18,6 +19,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -53,6 +55,13 @@ class KnowledgeChunk(Base):
     knowledge_item_id: Mapped[int] = mapped_column(
         ForeignKey("knowledge_items.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    # Kept consistent with the owning item so vector filters and SQL checks can
+    # both enforce isolation. Nullable for pre-authentication databases.
+    user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
     )
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content_hash: Mapped[str] = mapped_column(String(CONTENT_HASH_MAX_LENGTH), nullable=False)
@@ -90,6 +99,7 @@ class KnowledgeChunk(Base):
 
     __table_args__ = (
         Index("ix_knowledge_chunks_knowledge_item_id", "knowledge_item_id"),
+        Index("ix_knowledge_chunks_user_id", "user_id"),
         Index("ix_knowledge_chunks_status", "status"),
         UniqueConstraint(
             "knowledge_item_id",

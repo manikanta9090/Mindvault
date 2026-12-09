@@ -170,8 +170,18 @@ class VectorStore:
         except Exception as exc:
             raise VectorStoreError("The ChromaDB vectors could not be stored.") from exc
 
-    def query(self, embedding: Sequence[float], *, n_results: int) -> list[VectorHit]:
-        """Return nearest vectors with their documents and metadata."""
+    def query(
+        self,
+        embedding: Sequence[float],
+        *,
+        n_results: int,
+        where: Mapping[str, Any] | None = None,
+    ) -> list[VectorHit]:
+        """Return nearest vectors with their documents and metadata.
+
+        ``where`` is passed through to ChromaDB for metadata filtering; callers
+        use it to restrict retrieval to one user's vectors.
+        """
 
         if n_results <= 0:
             return []
@@ -182,12 +192,16 @@ class VectorStore:
         except Exception as exc:
             raise VectorStoreError("The ChromaDB collection could not be counted.") from exc
 
+        query_options: dict[str, Any] = {
+            "query_embeddings": [list(embedding)],
+            "n_results": n_results,
+            "include": ["documents", "metadatas", "distances"],
+        }
+        if where:
+            query_options["where"] = dict(where)
+
         try:
-            result = collection.query(
-                query_embeddings=[list(embedding)],
-                n_results=n_results,
-                include=["documents", "metadatas", "distances"],
-            )
+            result = collection.query(**query_options)
         except Exception as exc:
             raise VectorStoreError("The ChromaDB query could not be completed.") from exc
 

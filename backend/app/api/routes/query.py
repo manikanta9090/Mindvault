@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import CurrentUser
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.schemas.query import QueryRequest, QueryResponse
@@ -30,6 +31,7 @@ def ask_question(
     request: Request,
     session: Annotated[Session, Depends(get_db)],
     vector_store: Annotated[VectorStore, Depends(get_vector_store)],
+    user: CurrentUser,
 ) -> QueryResponse:
     settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
     provider = getattr(request.app.state, "llm_provider", None)
@@ -40,5 +42,6 @@ def ask_question(
         vector_store=vector_store,
         provider=provider,
         embedder=embedder,
+        user_id=user.id,
         settings=settings,
     )

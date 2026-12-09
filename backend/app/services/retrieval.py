@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -74,7 +75,12 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
-def _validate_hits(session: Session, hits: list[VectorHit]) -> list[RetrievalResult]:
+def _validate_hits(
+    session: Session,
+    hits: list[VectorHit],
+    *,
+    user_id: UUID | None = None,
+) -> list[RetrievalResult]:
     """Keep only vectors backed by an INDEXED chunk of a COMPLETED item."""
 
     results: list[RetrievalResult] = []
@@ -107,6 +113,12 @@ def _validate_hits(session: Session, hits: list[VectorHit]) -> list[RetrievalRes
         item = session.get(KnowledgeItem, chunk.knowledge_item_id)
         if item is None or item.status is not ItemStatus.COMPLETED:
             continue
+        # SQL remains the authoritative isolation boundary even if Chroma
+        # metadata is stale or a vector was written by older code.
+        if user_id is not None and (
+            chunk.user_id != user_id or item.user_id != user_id
+        ):
+            continue
 
         seen.add(chunk.id)
         results.append(
@@ -137,6 +149,7 @@ def retrieve_chunks(
     *,
     vector_store: VectorStore,
     embedder: Embedder | None = None,
+    user_id: UUID | None = None,
     top_k: int | None = None,
     settings: Settings | None = None,
 ) -> list[RetrievalResult]:
@@ -163,9 +176,14 @@ def retrieve_chunks(
         return []
 
     # Over-fetch so stale vectors do not silently reduce a full result set.
+    where = {"user_id": str(user_id)} if user_id is not None else None
     limit = min(max(active_top_k, 10), total)
     while True:
-        validated = _validate_hits(session, vector_store.query(query_vector, n_results=limit))
+        validated = _validate_hits(
+            session,
+            vector_store.query(query_vector, n_results=limit, where=where),
+            user_id=user_id,
+        )
         if len(validated) >= active_top_k or limit >= total:
             return validated[:active_top_k]
         next_limit = min(limit * 2, total)

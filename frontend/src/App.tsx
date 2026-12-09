@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   api,
   ApiError,
+  type AuthUser,
   type IndexingSnapshot,
   type IngestResponse,
   type QueryResponse,
   type SourceType,
 } from './services/api'
 import type { ConnectionState, ViewId } from './navigation'
+import { AuthScreen } from './components/AuthScreen'
 import { CaptureForm } from './components/CaptureForm'
 import { HomeView } from './components/HomeView'
 import { ItemList } from './components/ItemList'
@@ -18,9 +20,12 @@ import { SearchPanel } from './components/SearchPanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import { Sidebar } from './components/Sidebar'
 import { SourcePanel } from './components/SourcePanel'
+import { Spinner } from './components/Spinner'
 
 function App() {
   const [view, setView] = useState<ViewId>('home')
+  const [user, setUser] = useState<AuthUser | null>(null)
+  const [authReady, setAuthReady] = useState(false)
   const [connection, setConnection] = useState<ConnectionState>({ kind: 'checking' })
   const [itemCount, setItemCount] = useState<number | null>(null)
   const [refreshToken, setRefreshToken] = useState(0)
@@ -59,6 +64,62 @@ function App() {
     setConnection({ kind: 'checking' })
     void checkConnection()
   }, [checkConnection])
+
+  const handleAuthenticated = useCallback((next: AuthUser) => {
+    setUser(next)
+    setRefreshToken((value) => value + 1)
+  }, [])
+
+  const resetWorkspace = useCallback(() => {
+    setUser(null)
+    setQueryResult(null)
+    setAskedQuestion(null)
+    setItemCount(null)
+    setView('home')
+  }, [])
+
+  const handleSignOut = useCallback(() => {
+    void api
+      .logout()
+      .catch(() => {
+        // The server clears cookies even when revocation finds no session.
+      })
+      .finally(resetWorkspace)
+  }, [resetWorkspace])
+
+  useEffect(() => {
+    // Resolve an existing server-side session before rendering the workspace.
+    let active = true
+    void api
+      .getCurrentUser()
+      .then((current) => {
+        if (active) {
+          setUser(current)
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setUser(null)
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setAuthReady(true)
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    // Any protected request that rejects the cookie returns to sign-in.
+    function handleUnauthorized() {
+      resetWorkspace()
+    }
+    window.addEventListener('mindvault:unauthorized', handleUnauthorized)
+    return () => window.removeEventListener('mindvault:unauthorized', handleUnauthorized)
+  }, [resetWorkspace])
 
   const handleIngested = useCallback((result: IngestResponse) => {
     setIndexingByItemId((current) => ({
@@ -101,6 +162,9 @@ function App() {
   }, [])
 
   useEffect(() => {
+    if (!user) {
+      return
+    }
     // Async fetch updates state after the request settles.
     // oxlint-disable-next-line react/set-state-in-effect
     const requestId = ++countRequestIdRef.current
@@ -119,7 +183,22 @@ function App() {
     return () => {
       countRequestIdRef.current += 1
     }
-  }, [refreshToken])
+  }, [refreshToken, user])
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas text-muted">
+        <div className="flex items-center gap-3 text-sm">
+          <Spinner className="h-5 w-5" />
+          Opening your vault…
+        </div>
+      </div>
+    )
+  }
+
+  if (!user) {
+    return <AuthScreen onAuthenticated={handleAuthenticated} />
+  }
 
   const askPanel = (
     <QueryPanel
@@ -138,6 +217,8 @@ function App() {
       onAddKnowledge={openCapture}
       connection={connection}
       itemCount={itemCount}
+      user={user}
+      onSignOut={handleSignOut}
     />
   )
 
@@ -249,7 +330,7 @@ function App() {
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8 xl:px-10 xl:py-10">
           <div className="mx-auto w-full max-w-[1100px]">{renderView()}</div>
           <footer className="mx-auto mt-12 w-full max-w-[1100px] border-t border-line pt-5 text-[11px] text-faint">
-            MindVault · Capture, retrieve, and ask with sources
+            MindVault - Capture, retrieve, and ask with sources
           </footer>
         </main>
       </div>
@@ -272,6 +353,8 @@ function App() {
               onAddKnowledge={openCapture}
               connection={connection}
               itemCount={itemCount}
+              user={user}
+              onSignOut={handleSignOut}
               onClose={() => setSidebarOpen(false)}
             />
           </div>

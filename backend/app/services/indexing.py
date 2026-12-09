@@ -128,6 +128,7 @@ def _metadata(item: KnowledgeItem, chunk: KnowledgeChunk) -> dict[str, Any]:
     source_type = getattr(item.source_type, "value", item.source_type)
     item_status = getattr(item.status, "value", item.status)
     return {
+        "user_id": str(item.user_id) if item.user_id else "",
         "knowledge_item_id": int(item.id),
         "knowledge_chunk_id": int(chunk.id),
         "chunk_index": int(chunk.chunk_index),
@@ -275,6 +276,7 @@ def index_knowledge_item(
         desired = [
             KnowledgeChunk(
                 knowledge_item_id=knowledge_item.id,
+                user_id=knowledge_item.user_id,
                 chunk_index=index,
                 content_hash=_content_hash(chunk.text),
                 text=chunk.text,
@@ -288,7 +290,15 @@ def index_knowledge_item(
 
         existing = _stored_chunks(session, knowledge_item.id)
         if _state(existing) == _state(desired):
-            # No SQL writes and no new embeddings for unchanged content.
+            # No new embeddings for unchanged content, but repair ownership on
+            # chunks created before authentication was introduced.
+            changed = False
+            for record in existing:
+                if record.user_id != knowledge_item.user_id:
+                    record.user_id = knowledge_item.user_id
+                    changed = True
+            if changed:
+                session.commit()
             records = existing
         else:
             vectors = embed_texts([chunk.text for chunk in chunks], embedder=active_embedder)

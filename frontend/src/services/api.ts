@@ -16,6 +16,25 @@ export interface HealthResponse {
   version: string
 }
 
+export interface AuthUser {
+  id: string
+  email: string
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface RegisterRequest {
+  email: string
+  password: string
+  password_confirm?: string
+}
+
+export interface LoginRequest {
+  email: string
+  password: string
+}
+
 export interface KnowledgeItemResponse {
   id: number
   title: string | null
@@ -177,6 +196,14 @@ export function describeApiError(error: unknown, fallback = 'Something went wron
   return `${error.message} ${detailMessages.slice(0, 2).join(' ')}`.trim()
 }
 
+const CSRF_COOKIE_NAME = 'mindvault_csrf'
+
+function readCsrfToken(): string | null {
+  const prefix = `${CSRF_COOKIE_NAME}=`
+  const entry = document.cookie.split('; ').find((part) => part.startsWith(prefix))
+  return entry ? decodeURIComponent(entry.slice(prefix.length)) : null
+}
+
 function buildPath(path: string, params?: RequestOptions['params']): string {
   if (!params) {
     return path
@@ -194,16 +221,26 @@ function buildPath(path: string, params?: RequestOptions['params']): string {
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const method = options.method ?? 'GET'
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json'
+  }
+  if (method !== 'GET') {
+    const csrfToken = readCsrfToken()
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken
+    }
   }
 
   let response: Response
   try {
     response = await fetch(`${API_BASE_URL}${buildPath(path, options.params)}`, {
-      method: options.method ?? 'GET',
+      method,
       headers,
+      // HttpOnly session cookies must be sent on every request, including
+      // cross-origin development between localhost:5173 and localhost:8000.
+      credentials: 'include',
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
     })
   } catch {
@@ -211,7 +248,17 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   if (!response.ok) {
-    throw await errorFromResponse(response)
+    const error = await errorFromResponse(response)
+    // A protected endpoint rejecting the session means the UI should return
+    // to the sign-in screen. Auth endpoints handle their own 401 messages.
+    if (response.status === 401 && !path.startsWith('/auth/')) {
+      window.dispatchEvent(new Event('mindvault:unauthorized'))
+    }
+    throw error
+  }
+
+  if (response.status === 204) {
+    return undefined as T
   }
 
   try {
@@ -223,6 +270,12 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
 export const api = {
   getHealth: (): Promise<HealthResponse> => request<HealthResponse>('/health'),
+  register: (payload: RegisterRequest): Promise<AuthUser> =>
+    request<AuthUser>('/auth/register', { method: 'POST', body: payload }),
+  login: (payload: LoginRequest): Promise<AuthUser> =>
+    request<AuthUser>('/auth/login', { method: 'POST', body: payload }),
+  logout: (): Promise<void> => request<void>('/auth/logout', { method: 'POST' }),
+  getCurrentUser: (): Promise<AuthUser> => request<AuthUser>('/auth/me'),
   ingestItem: (payload: IngestRequest): Promise<IngestResponse> =>
     request<IngestResponse>('/ingest', { method: 'POST', body: payload }),
   listItems: (params: ListItemsParams = {}): Promise<KnowledgeItemListResponse> =>

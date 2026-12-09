@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import CurrentUser
 from app.core.database import get_db
 from app.models import ItemStatus, SourceType
 from app.schemas.knowledge_item import KnowledgeItemListResponse
@@ -26,6 +27,7 @@ router = APIRouter(tags=["items"])
 )
 def get_items(
     session: Annotated[Session, Depends(get_db)],
+    user: CurrentUser,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
     source_type: Annotated[SourceType | None, Query()] = None,
@@ -33,6 +35,7 @@ def get_items(
 ) -> KnowledgeItemListResponse:
     return list_items(
         session,
+        user_id=user.id,
         limit=limit,
         offset=offset,
         source_type=source_type,

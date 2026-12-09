@@ -27,6 +27,7 @@ from app.schemas.knowledge_item import KnowledgeItemResponse
 
 EXPECTED_COLUMNS = {
     "id",
+    "user_id",
     "title",
     "content",
     "source_type",
@@ -36,6 +37,7 @@ EXPECTED_COLUMNS = {
     "updated_at",
 }
 EXPECTED_INDEXES = {
+    "ix_knowledge_items_user_id",
     "ix_knowledge_items_status",
     "ix_knowledge_items_source_type",
     "ix_knowledge_items_created_at",
@@ -149,7 +151,9 @@ def test_models_are_registered_before_table_creation(tmp_path: Path) -> None:
         with TestClient(app) as client:
             assert client.get("/health").status_code == 200
 
-    assert tables_at_creation == [{"knowledge_items", "knowledge_chunks"}]
+    assert tables_at_creation == [
+        {"knowledge_items", "knowledge_chunks", "users", "auth_sessions"}
+    ]
 
     engine = app.state.database.engine
     inspector = inspect(engine)

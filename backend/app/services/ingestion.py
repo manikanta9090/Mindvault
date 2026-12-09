@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -53,7 +54,12 @@ def _persist(session: Session, item: KnowledgeItem) -> KnowledgeItem:
     return item
 
 
-def ingest_note(session: Session, payload: KnowledgeItemCreate) -> KnowledgeItem:
+def ingest_note(
+    session: Session,
+    payload: KnowledgeItemCreate,
+    *,
+    owner_user_id: UUID | None = None,
+) -> KnowledgeItem:
     """Persist a validated note verbatim and return the refreshed ORM object."""
 
     if payload.source_type is not SourceType.NOTE:
@@ -62,6 +68,7 @@ def ingest_note(session: Session, payload: KnowledgeItemCreate) -> KnowledgeItem
     return _persist(
         session,
         KnowledgeItem(
+            user_id=owner_user_id,
             title=payload.title,
             content=payload.content,
             source_type=SourceType.NOTE,
@@ -75,6 +82,8 @@ def ingest_url(
     session: Session,
     payload: KnowledgeItemCreate,
     fetcher: UrlFetcher | None = None,
+    *,
+    owner_user_id: UUID | None = None,
 ) -> KnowledgeItem:
     """Fetch, extract, and persist a URL item.
 
@@ -102,6 +111,7 @@ def ingest_url(
     return _persist(
         session,
         KnowledgeItem(
+            user_id=owner_user_id,
             title=title,
             content=extracted.text,
             source_type=SourceType.URL,

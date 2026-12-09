@@ -18,6 +18,7 @@ from app.main import create_app
 from app.models import KnowledgeChunk, SourceType
 from app.services.retrieval import retrieve_chunks
 from app.services.rag import NO_RELEVANT_INFORMATION_ANSWER
+from tests.auth_helpers import register
 from tests.phase44_helpers import (
     FakeUrlFetcher,
     KeywordEmbedder,
@@ -37,6 +38,7 @@ def test_note_pipeline_ingest_index_retrieve_answer_and_reindex(
     app.state.llm_provider = provider
 
     with TestClient(app) as client:
+        register(client)
         created = client.post(
             "/ingest",
             json={
@@ -93,6 +95,7 @@ def test_url_pipeline_preserves_original_metadata_and_citation(
     url = "https://example.com/chroma"
 
     with TestClient(app) as client:
+        register(client)
         created = client.post(
             "/ingest",
             json={
@@ -134,6 +137,7 @@ def test_quality_evaluation_distinguishes_relevant_unrelated_and_insufficient(
     app.state.llm_provider = provider
 
     with TestClient(app) as client:
+        register(client)
         items = {
             "note": client.post(
                 "/ingest",

@@ -6,6 +6,8 @@ ready-to-serialize response model so the route stays free of query logic.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,7 @@ from app.schemas.knowledge_item import KnowledgeItemListResponse, KnowledgeItemR
 def list_items(
     session: Session,
     *,
+    user_id: UUID | None = None,
     limit: int = 20,
     offset: int = 0,
     source_type: SourceType | None = None,
@@ -30,6 +33,8 @@ def list_items(
     """
 
     conditions = []
+    if user_id is not None:
+        conditions.append(KnowledgeItem.user_id == user_id)
     if source_type is not None:
         conditions.append(KnowledgeItem.source_type == source_type)
     if status is not None:

@@ -41,6 +41,7 @@ def test_init_db_creates_knowledge_items_table(database: Database) -> None:
     assert "knowledge_items" in inspector.get_table_names()
     assert {column["name"] for column in inspector.get_columns("knowledge_items")} == {
         "id",
+        "user_id",
         "title",
         "content",
         "source_type",
@@ -50,6 +51,7 @@ def test_init_db_creates_knowledge_items_table(database: Database) -> None:
         "updated_at",
     }
     assert {index["name"] for index in inspector.get_indexes("knowledge_items")} >= {
+        "ix_knowledge_items_user_id",
         "ix_knowledge_items_status",
         "ix_knowledge_items_source_type",
         "ix_knowledge_items_created_at",

@@ -19,6 +19,7 @@ from app.main import create_app
 from app.models import ItemStatus, KnowledgeItem, SourceType
 from app.schemas.knowledge_item import KnowledgeItemCreate
 from app.services.ingestion import UnsupportedSourceTypeError, ingest_note
+from tests.auth_helpers import register
 
 RESPONSE_FIELDS = {
     "id",
@@ -229,11 +230,12 @@ def test_ingest_rolls_back_on_persistence_failure(tmp_path: Path) -> None:
         finally:
             session.close()
 
-    app.dependency_overrides[get_db] = failing_db
     try:
         # The app's generic error handler returns a 500 response; TestClient
         # re-raises unhandled exceptions by default, so opt out here.
         with TestClient(app, raise_server_exceptions=False) as failing_client:
+            register(failing_client)
+            app.dependency_overrides[get_db] = failing_db
             response = failing_client.post("/ingest", json=NOTE_PAYLOAD)
     finally:
         app.dependency_overrides.clear()

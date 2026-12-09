@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.orm import Session
 
+from app.api.dependencies import CurrentUser
 from app.core.database import get_db
 from app.schemas.knowledge_item import IngestResponse, KnowledgeItemCreate, KnowledgeItemResponse
 from app.services.ingest_workflow import ingest_and_index
@@ -29,10 +30,12 @@ def create_note(
     payload: KnowledgeItemCreate,
     request: Request,
     session: Annotated[Session, Depends(get_db)],
+    user: CurrentUser,
 ) -> IngestResponse:
     result = ingest_and_index(
         session,
         payload,
+        owner_user_id=user.id,
         settings=request.app.state.settings,
         embedder=request.app.state.embedder,
         vector_store=request.app.state.vector_store,

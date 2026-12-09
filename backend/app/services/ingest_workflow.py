@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -106,6 +107,7 @@ def ingest_and_index(
     session: Session,
     payload: KnowledgeItemCreate,
     *,
+    owner_user_id: UUID | None = None,
     settings: Settings | None = None,
     embedder: Embedder | None = None,
     vector_store: VectorStore | None = None,
@@ -119,9 +121,9 @@ def ingest_and_index(
     """
 
     item = (
-        ingest_url(session, payload, fetcher=fetcher)
+        ingest_url(session, payload, fetcher=fetcher, owner_user_id=owner_user_id)
         if payload.source_type is SourceType.URL
-        else ingest_note(session, payload)
+        else ingest_note(session, payload, owner_user_id=owner_user_id)
     )
     indexing = _index_item(
         item_id=item.id,

@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Engine
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -80,10 +80,41 @@ def _ensure_sqlite_parent(target_engine: Engine) -> None:
     Path(database_path).parent.mkdir(parents=True, exist_ok=True)
 
 
+# ``create_all`` creates missing tables but never alters existing ones. These
+# additive SQLite migrations keep pre-authentication databases usable without
+# introducing a migration framework. Identifiers are fixed constants, not input.
+_SQLITE_ADDITIVE_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("knowledge_items", "ix_knowledge_items_user_id"),
+    ("knowledge_chunks", "ix_knowledge_chunks_user_id"),
+)
+
+
+def _apply_sqlite_migrations(connection: Connection) -> None:
+    """Add nullable ownership columns to tables created before authentication."""
+
+    if connection.dialect.name != "sqlite":
+        return
+
+    inspector = inspect(connection)
+    tables = set(inspector.get_table_names())
+    for table, index in _SQLITE_ADDITIVE_MIGRATIONS:
+        if table not in tables:
+            continue
+        columns = {column["name"] for column in inspector.get_columns(table)}
+        if "user_id" not in columns:
+            connection.execute(
+                text(f"ALTER TABLE {table} ADD COLUMN user_id CHAR(32)")
+            )
+        connection.execute(
+            text(f"CREATE INDEX IF NOT EXISTS {index} ON {table} (user_id)")
+        )
+
+
 def init_db(target: Database | None = None) -> None:
     """Explicitly create the database file and all registered model tables.
 
-    Called from the application lifespan, not at import time.
+    Called from the application lifespan, not at import time. New tables are
+    created automatically; additive SQLite columns are migrated in place.
     """
 
     active = target if target is not None else database
@@ -94,6 +125,7 @@ def init_db(target: Database | None = None) -> None:
 
     with active.engine.begin() as connection:
         Base.metadata.create_all(bind=connection)
+        _apply_sqlite_migrations(connection)
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:

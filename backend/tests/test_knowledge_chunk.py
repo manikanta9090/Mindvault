@@ -68,6 +68,7 @@ def test_init_db_creates_knowledge_chunks_table(database: Database) -> None:
     assert {column["name"] for column in inspector.get_columns("knowledge_chunks")} == {
         "id",
         "knowledge_item_id",
+        "user_id",
         "chunk_index",
         "content_hash",
         "text",
@@ -124,13 +125,19 @@ def test_required_fields_reject_null(database: Database, field: str) -> None:
 
 
 def test_foreign_key_targets_knowledge_items_with_cascade(database: Database) -> None:
-    foreign_keys = inspect(database.engine).get_foreign_keys("knowledge_chunks")
+    foreign_keys = {
+        tuple(foreign_key["constrained_columns"]): foreign_key
+        for foreign_key in inspect(database.engine).get_foreign_keys("knowledge_chunks")
+    }
 
-    assert len(foreign_keys) == 1
-    assert foreign_keys[0]["constrained_columns"] == ["knowledge_item_id"]
-    assert foreign_keys[0]["referred_table"] == "knowledge_items"
-    assert foreign_keys[0]["referred_columns"] == ["id"]
-    assert foreign_keys[0]["options"]["ondelete"] == "CASCADE"
+    item_fk = foreign_keys[("knowledge_item_id",)]
+    assert item_fk["referred_table"] == "knowledge_items"
+    assert item_fk["referred_columns"] == ["id"]
+    assert item_fk["options"]["ondelete"] == "CASCADE"
+
+    owner_fk = foreign_keys[("user_id",)]
+    assert owner_fk["referred_table"] == "users"
+    assert owner_fk["options"]["ondelete"] == "CASCADE"
 
 
 def test_chunk_exposes_relationship_to_its_knowledge_item(database: Database) -> None:
@@ -271,6 +278,7 @@ def test_indexes_and_unique_constraint_are_created(database: Database) -> None:
 
     assert {
         "ix_knowledge_chunks_knowledge_item_id",
+        "ix_knowledge_chunks_user_id",
         "ix_knowledge_chunks_status",
     } <= index_names
 

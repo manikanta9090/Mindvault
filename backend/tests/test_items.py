@@ -7,11 +7,11 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 
 from app.core.database import Database
-from app.models import ItemStatus, KnowledgeItem, SourceType
+from app.models import ItemStatus, KnowledgeItem, SourceType, User
 
 RESPONSE_FIELDS = {"items", "total", "limit", "offset"}
 ITEM_FIELDS = {
@@ -50,8 +50,9 @@ def _seed(client: TestClient, *rows: dict[str, Any]) -> list[int]:
     database: Database = client.app.state.database
     ids: list[int] = []
     with database.session_factory() as session:
+        user_id = session.scalar(select(User.id))
         for row in rows:
-            item = KnowledgeItem(**row)
+            item = KnowledgeItem(user_id=user_id, **row)
             session.add(item)
             session.flush()
             ids.append(item.id)

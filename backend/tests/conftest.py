@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from tests.auth_helpers import register
 from tests.phase44_helpers import KeywordEmbedder
 
 
@@ -27,4 +28,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     # Keep automatic indexing offline and deterministic for every API test.
     app.state.embedder = KeywordEmbedder()
     with TestClient(app) as test_client:
+        # Knowledge routes require authentication. Most tests are about those
+        # routes, so the shared client starts with one default account.
+        register(test_client)
         yield test_client

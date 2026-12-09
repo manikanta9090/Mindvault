@@ -11,6 +11,7 @@ import re
 import time
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -75,6 +76,7 @@ def answer_question(
     vector_store: VectorStore,
     provider: LLMProvider | None = None,
     embedder: Embedder | None = None,
+    user_id: UUID | None = None,
     settings: Settings | None = None,
 ) -> QueryResponse:
     """Answer ``question`` from retrieved chunks and return the source map."""
@@ -87,6 +89,7 @@ def answer_question(
         question,
         vector_store=vector_store,
         embedder=embedder,
+        user_id=user_id,
         settings=active_settings,
     )
     context = build_context(results, max_chars=active_settings.llm_context_max_chars)

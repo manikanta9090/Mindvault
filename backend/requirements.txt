@@ -7,6 +7,10 @@ python-dotenv==1.2.4
 beautifulsoup4==4.14.3  # tolerant HTML parsing for readable-text extraction
 httpx2==2.16.2  # HTTP client for URL fetching and Groq-compatible completions
 
+# Authentication — Argon2id password hashing and strict email validation.
+argon2-cffi==25.1.0
+email-validator==2.4.0
+
 # Testing (Starlette's TestClient also uses httpx2)
 pytest==9.2.0
 

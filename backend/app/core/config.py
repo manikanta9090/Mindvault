@@ -36,6 +36,11 @@ DEFAULT_LLM_MODEL = "openai/gpt-oss-20b"
 DEFAULT_LLM_TIMEOUT_SECONDS = 30.0
 DEFAULT_LLM_CONTEXT_MAX_CHARS = 12_000
 
+DEFAULT_AUTH_COOKIE_NAME = "mindvault_session"
+DEFAULT_AUTH_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
+DEFAULT_AUTH_COOKIE_SAMESITE = "lax"
+VALID_AUTH_SAMESITE = frozenset({"lax", "strict", "none"})
+
 
 def _resolve_path(value: str | Path) -> Path:
     """Anchor a relative filesystem path to the repository root.
@@ -105,12 +110,34 @@ class Settings(BaseModel):
     llm_model: str = Field(default=DEFAULT_LLM_MODEL, min_length=1)
     llm_timeout_seconds: float = Field(default=DEFAULT_LLM_TIMEOUT_SECONDS, gt=0)
     llm_context_max_chars: int = Field(default=DEFAULT_LLM_CONTEXT_MAX_CHARS, gt=0)
+    # Authentication. Secure cookies require HTTPS; SameSite=None additionally
+    # requires Secure and explicit CSRF protection (both enforced below).
+    auth_cookie_name: str = Field(default=DEFAULT_AUTH_COOKIE_NAME, min_length=1)
+    auth_cookie_secure: bool = False
+    auth_cookie_samesite: str = DEFAULT_AUTH_COOKIE_SAMESITE
+    auth_cookie_domain: str | None = None
+    auth_session_ttl_seconds: int = Field(
+        default=DEFAULT_AUTH_SESSION_TTL_SECONDS,
+        gt=0,
+    )
+    auth_csrf_protection: bool = False
 
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
             return tuple(origin.strip() for origin in value.split(",") if origin.strip())
+        return value
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _reject_wildcard_origins(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        # Credentialed CORS must never echo an arbitrary origin.
+        if "*" in value:
+            raise ValueError(
+                "cors_origins must contain explicit origins because credentialed "
+                "requests are enabled"
+            )
         return value
 
     @field_validator("log_level", mode="before")
@@ -149,12 +176,52 @@ class Settings(BaseModel):
     def _normalize_llm_provider(cls, value: str) -> str:
         return value.lower()
 
+    @field_validator("auth_cookie_name", mode="before")
+    @classmethod
+    def _normalize_cookie_name(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("auth_cookie_samesite", mode="before")
+    @classmethod
+    def _normalize_samesite(cls, value: object) -> object:
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized not in VALID_AUTH_SAMESITE:
+                raise ValueError(
+                    f"auth_cookie_samesite must be one of {sorted(VALID_AUTH_SAMESITE)}"
+                )
+            return normalized
+        return value
+
+    @field_validator("auth_cookie_domain", mode="before")
+    @classmethod
+    def _normalize_cookie_domain(cls, value: object) -> object:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
     @model_validator(mode="after")
     def _validate_chunk_settings(self) -> Settings:
         # An overlap equal to (or larger than) the chunk size would never
         # advance the chunking window, so reject it at the config boundary.
         if self.chunk_overlap_tokens >= self.chunk_size_tokens:
             raise ValueError("chunk_overlap_tokens must be smaller than chunk_size_tokens")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_auth_settings(self) -> Settings:
+        if self.auth_cookie_samesite == "none" and not self.auth_cookie_secure:
+            raise ValueError("SameSite=None cookies require auth_cookie_secure=true")
+        if self.auth_cookie_samesite == "none" and not self.auth_csrf_protection:
+            raise ValueError(
+                "SameSite=None cookies require auth_csrf_protection=true; do not rely "
+                "on SameSite alone for cross-site deployments"
+            )
+        if self.environment.strip().lower() == "production" and not self.auth_cookie_secure:
+            raise ValueError("production deployments require auth_cookie_secure=true")
         return self
 
     @classmethod
@@ -189,6 +256,18 @@ class Settings(BaseModel):
             llm_context_max_chars=int(
                 env("LLM_CONTEXT_MAX_CHARS", str(DEFAULT_LLM_CONTEXT_MAX_CHARS))
             ),
+            auth_cookie_name=env("AUTH_COOKIE_NAME", DEFAULT_AUTH_COOKIE_NAME),
+            auth_cookie_secure=env("AUTH_COOKIE_SECURE", "false").strip().lower()
+            in _TRUE_VALUES,
+            auth_cookie_samesite=env(
+                "AUTH_COOKIE_SAMESITE", DEFAULT_AUTH_COOKIE_SAMESITE
+            ),
+            auth_cookie_domain=env("AUTH_COOKIE_DOMAIN", "") or None,
+            auth_session_ttl_seconds=int(
+                env("AUTH_SESSION_TTL_SECONDS", str(DEFAULT_AUTH_SESSION_TTL_SECONDS))
+            ),
+            auth_csrf_protection=env("AUTH_CSRF_PROTECTION", "false").strip().lower()
+            in _TRUE_VALUES,
         )
 
 

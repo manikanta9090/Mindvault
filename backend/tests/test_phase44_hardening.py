@@ -15,6 +15,7 @@ from app.core.config import (
 )
 from app.main import create_app
 from app.services.llm import LLMUpstreamError, MissingLLMConfigurationError
+from tests.auth_helpers import register
 from tests.phase44_helpers import KeywordEmbedder, index_item, settings_for
 from tests.rag_helpers import FakeLLMProvider
 
@@ -34,6 +35,7 @@ def test_logs_do_not_expose_key_question_answer_or_saved_content(
 
     with caplog.at_level(logging.INFO, logger="mindvault"):
         with TestClient(app) as client:
+            register(client)
             created = client.post(
                 "/ingest",
                 json={

@@ -251,3 +251,12 @@ export function FilterIcon(props: IconProps) {
     </Base>
   )
 }
+
+export function LogoutIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M14 5.5H6.5A1.5 1.5 0 0 0 5 7v10a1.5 1.5 0 0 0 1.5 1.5H14" />
+      <path d="M11 12h9m0 0-3.2-3.2M20 12l-3.2 3.2" />
+    </Base>
+  )
+}

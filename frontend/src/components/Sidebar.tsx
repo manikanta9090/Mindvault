@@ -1,7 +1,8 @@
+import type { AuthUser } from '../services/api'
 import type { ConnectionState, ViewId } from '../navigation'
 import { NAV_ITEMS } from '../navigation'
 import { ConnectionPill } from './ConnectionStatus'
-import { CloseIcon, GlobeIcon, HomeIcon, LibraryIcon, NoteIcon, PlusIcon, SearchIcon, SettingsIcon, VaultIcon } from './icons'
+import { CloseIcon, GlobeIcon, HomeIcon, LibraryIcon, LogoutIcon, NoteIcon, PlusIcon, SearchIcon, SettingsIcon, VaultIcon } from './icons'
 
 interface SidebarProps {
   view: ViewId
@@ -9,6 +10,8 @@ interface SidebarProps {
   onAddKnowledge: () => void
   connection: ConnectionState
   itemCount: number | null
+  user: AuthUser
+  onSignOut: () => void
   onClose?: () => void
 }
 
@@ -36,6 +39,8 @@ export function Sidebar({
   onAddKnowledge,
   connection,
   itemCount,
+  user,
+  onSignOut,
   onClose,
 }: SidebarProps) {
   const workspaceItems = NAV_ITEMS.slice(0, 4)
@@ -121,6 +126,23 @@ export function Sidebar({
               ? 'Your vault is empty'
               : `${itemCount} item${itemCount === 1 ? '' : 's'} in your vault`}
         </p>
+        <div className="flex items-center gap-2.5 rounded-lg border border-line bg-sunken px-2.5 py-2">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-accent/25 bg-accent-wash text-[11px] font-semibold text-accent">
+            {user.email.slice(0, 1).toUpperCase()}
+          </span>
+          <p className="min-w-0 flex-1 truncate text-[11px] text-muted" title={user.email}>
+            {user.email}
+          </p>
+          <button
+            type="button"
+            onClick={onSignOut}
+            aria-label="Sign out"
+            title="Sign out"
+            className="btn btn-ghost h-7 w-7 shrink-0 p-0"
+          >
+            <LogoutIcon className="h-4 w-4" />
+          </button>
+        </div>
       </div>
     </div>
   )
