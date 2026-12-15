@@ -15,7 +15,7 @@ email-validator==2.4.0
 pytest==9.2.0
 
 # Database + vector search (PostgreSQL/pgvector; SQLite remains supported for tests)
-psycopg[binary]==3.2.9
+psycopg[binary]>=3.2.10,<4
 pgvector==0.4.1
 
 # Phase 4 semantic embedding dependencies (all-MiniLM-L6-v2, CPU)
