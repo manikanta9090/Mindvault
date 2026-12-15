@@ -1,4 +1,4 @@
-"""Deterministic mocked end-to-end RAG evaluation for Phase 4.4.
+﻿"""Deterministic mocked end-to-end RAG evaluation for Phase 4.4.
 
 These tests exercise real SQLite, chunking, indexing, ChromaDB, retrieval, and
 HTTP routes. The embedder and LLM provider are offline fakes, so they verify
@@ -53,13 +53,15 @@ def test_note_pipeline_ingest_index_retrieve_answer_and_reindex(
         first = index_item(app, item_id, embedder)
         original_chunk_ids = [chunk.id for chunk in first]
         original_chroma_ids = [chunk.chroma_id for chunk in first]
-        assert app.state.vector_store.count() == len(first)
+        with app.state.database.session_factory() as s:
+            assert app.state.vector_store.count(session=s) == len(first)
 
         # Repeated indexing must not create duplicate SQL rows or vectors.
         second = index_item(app, item_id, embedder)
         assert [chunk.id for chunk in second] == original_chunk_ids
         assert [chunk.chroma_id for chunk in second] == original_chroma_ids
-        assert app.state.vector_store.count() == len(first)
+        with app.state.database.session_factory() as s:
+            assert app.state.vector_store.count(session=s) == len(first)
         with app.state.database.session_factory() as session:
             rows = session.scalars(select(KnowledgeChunk)).all()
         assert len(rows) == len(first)
@@ -196,3 +198,4 @@ def test_quality_evaluation_distinguishes_relevant_unrelated_and_insufficient(
         assert insufficient.status_code == 200
         assert insufficient.json()["answer"] == NO_RELEVANT_INFORMATION_ANSWER
         assert insufficient.json()["sources"] != []
+

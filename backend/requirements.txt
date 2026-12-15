@@ -1,4 +1,4 @@
-# Runtime
+﻿# Runtime
 fastapi==0.164.0
 uvicorn==0.54.0
 pydantic==2.14.3
@@ -7,15 +7,18 @@ python-dotenv==1.2.4
 beautifulsoup4==4.14.3  # tolerant HTML parsing for readable-text extraction
 httpx2==2.16.2  # HTTP client for URL fetching and Groq-compatible completions
 
-# Authentication — Argon2id password hashing and strict email validation.
+# Authentication �?" Argon2id password hashing and strict email validation.
 argon2-cffi==25.1.0
 email-validator==2.4.0
 
 # Testing (Starlette's TestClient also uses httpx2)
 pytest==9.2.0
 
-# Phase 4.0A — semantic/vector dependencies
-chromadb==1.5.9
+# Database + vector search (PostgreSQL/pgvector; SQLite remains supported for tests)
+psycopg[binary]==3.2.9
+pgvector==0.4.1
+
+# Phase 4 semantic embedding dependencies (all-MiniLM-L6-v2, CPU)
 sentence-transformers==6.3.0
 transformers==5.23.0
 torch==2.15.0

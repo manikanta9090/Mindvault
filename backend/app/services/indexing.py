@@ -1,16 +1,13 @@
-"""Indexing service that turns one completed item into persisted chunks.
+﻿"""Indexing service that turns one completed item into persisted chunks.
 
-The SQL database remains the source of truth: it stores each chunk's text,
-SHA-256 hash, token count, and embedding metadata. When a vector store is
-supplied, the same chunks are upserted into ChromaDB by stable ID, and only
-then are their SQL rows moved to ``INDEXED`` with their ``chroma_id`` recorded.
-Without a vector store, chunk rows remain ``PENDING`` as in Phase 4.1.
+The SQL database is the source of truth: it stores each chunk's text, hash,
+token count, embedding metadata, and (on PostgreSQL/pgvector) the embedding
+vector itself. When a vector store is supplied, embeddings are written to the
+SQL-backed vector store and rows are marked ``INDEXED`` only after that write.
 
-Re-indexing is idempotent. Unchanged content does not rewrite SQL rows,
-regenerate embeddings, or downgrade existing ``INDEXED`` statuses; it only
-completes vector storage for rows that are still pending. Changed content is
-replaced in one SQL transaction, and stale vectors are cleaned up after the
-new vectors are stored safely.
+Re-indexing is idempotent. Unchanged content does not rewrite rows or
+regenerate embeddings; it only completes vector storage for rows that are still
+pending. Changed content is replaced in one SQL transaction.
 """
 
 from __future__ import annotations
@@ -25,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.logging import logger
-from app.models import ChunkStatus, KnowledgeChunk, KnowledgeItem, ItemStatus
+from app.models import ChunkStatus, ItemStatus, KnowledgeChunk, KnowledgeItem
 from app.services.chunking import TextChunk, chunk_text
 from app.services.embeddings import (
     EMBEDDING_DIMENSION,
@@ -91,12 +88,7 @@ def _resolve_item(session: Session, item: KnowledgeItem | int) -> KnowledgeItem:
 
 
 def _state(records: list[KnowledgeChunk]) -> list[tuple[object, ...]]:
-    """Content-based projection used to detect an unchanged chunk set.
-
-    ``status`` and ``chroma_id`` are deliberately excluded: vector storage is a
-    later step, and re-indexing identical content must not downgrade or renumber
-    chunks that were already indexed.
-    """
+    """Content-based projection used to detect an unchanged chunk set."""
 
     return [
         (
@@ -122,8 +114,18 @@ def _stored_chunks(session: Session, item_id: int) -> list[KnowledgeChunk]:
     return list(session.scalars(statement).all())
 
 
+def _pending_records(records: list[KnowledgeChunk]) -> list[tuple[int, KnowledgeChunk]]:
+    """Return indexed positions of rows that still need vector storage."""
+
+    return [
+        (index, record)
+        for index, record in enumerate(records)
+        if record.status is not ChunkStatus.INDEXED or not record.chroma_id or record.embedding is None
+    ]
+
+
 def _metadata(item: KnowledgeItem, chunk: KnowledgeChunk) -> dict[str, Any]:
-    """Build Chroma metadata, omitting no-value fields Chroma cannot store."""
+    """Build vector metadata for the SQL-backed vector store."""
 
     source_type = getattr(item.source_type, "value", item.source_type)
     item_status = getattr(item.status, "value", item.status)
@@ -142,19 +144,8 @@ def _metadata(item: KnowledgeItem, chunk: KnowledgeChunk) -> dict[str, Any]:
     }
 
 
-def _pending_records(
-    records: list[KnowledgeChunk],
-) -> list[tuple[int, KnowledgeChunk]]:
-    """Return indexed positions of rows that still need vector storage."""
-
-    return [
-        (index, record)
-        for index, record in enumerate(records)
-        if record.status is not ChunkStatus.INDEXED or not record.chroma_id
-    ]
-
-
 def _cleanup_stale(
+    session: Session,
     vector_store: VectorStore,
     item: KnowledgeItem,
     keep_ids: set[str],
@@ -162,8 +153,10 @@ def _cleanup_stale(
     """Best-effort removal of superseded vectors; retrieval also guards them."""
 
     try:
-        vector_store.delete_stale(int(item.id), keep_ids)
+        vector_store.delete_stale(int(item.id), keep_ids, session=session)
+        session.commit()
     except VectorStoreError as exc:
+        session.rollback()
         logger.warning(
             "stale_vector_cleanup_failed",
             extra={"item_id": item.id, "exception_type": type(exc).__name__},
@@ -178,17 +171,17 @@ def _persist_vectors(
     embedder: Embedder | None,
     vectors: list[list[float]] | None,
 ) -> list[KnowledgeChunk]:
-    """Upsert pending chunks, then mark them INDEXED in SQLite."""
+    """Upsert pending chunk embeddings, then mark rows INDEXED in SQL."""
 
     pending = _pending_records(records)
     keep_ids = {
         record.chroma_id
         for record in records
-        if record.status is ChunkStatus.INDEXED and record.chroma_id
+        if record.status is ChunkStatus.INDEXED and record.chroma_id and record.embedding is not None
     }
 
     if not pending:
-        _cleanup_stale(vector_store, item, keep_ids)
+        _cleanup_stale(session, vector_store, item, keep_ids)
         return records
 
     if vectors is not None:
@@ -196,9 +189,7 @@ def _persist_vectors(
             raise IndexingError(details={"item_id": item.id})
         selected_vectors = [vectors[index] for index, _ in pending]
     else:
-        selected_vectors = embed_texts(
-            [record.text for _, record in pending], embedder=embedder
-        )
+        selected_vectors = embed_texts([record.text for _, record in pending], embedder=embedder)
 
     pending_records = [record for _, record in pending]
     ids = [
@@ -210,17 +201,17 @@ def _persist_vectors(
         embeddings=selected_vectors,
         documents=[record.text for record in pending_records],
         metadatas=[_metadata(item, record) for record in pending_records],
+        session=session,
     )
 
-    # SQL is updated only after Chroma accepted every vector. A later SQL
-    # failure leaves rows PENDING; a retry upserts the same stable IDs.
+    # Rows become INDEXED only after the embedding payload has been written.
     for record, vector_id in zip(pending_records, ids):
         record.chroma_id = vector_id
         record.status = ChunkStatus.INDEXED
     session.commit()
 
     keep_ids.update(ids)
-    _cleanup_stale(vector_store, item, keep_ids)
+    _cleanup_stale(session, vector_store, item, keep_ids)
     return records
 
 
@@ -236,13 +227,7 @@ def index_knowledge_item(
     """Chunk, embed, and persist one completed knowledge item.
 
     ``embedder`` may be injected for offline tests; ``chunker`` is the
-    :func:`~app.services.chunking.chunk_text` function by default. When the
-    embedder exposes a tokenizer and a sequence limit, those are passed to the
-    chunker so chunk boundaries respect the model's real tokenization.
-
-    Passing ``vector_store`` enables Phase 4.2 persistence: vectors are stored
-    in ChromaDB and the corresponding SQL rows are marked ``INDEXED``. Without
-    it, this retains the Phase 4.1 behavior of only persisting chunk rows.
+    :func:`~app.services.chunking.chunk_text` function by default.
     """
 
     active_settings = settings or get_settings()
@@ -263,14 +248,11 @@ def index_knowledge_item(
             "overlap": active_settings.chunk_overlap_tokens,
         }
         if knowledge_item.content and knowledge_item.content.strip():
-            # Accessing these properties loads the shared model at most once.
             tokenizer = getattr(active_embedder, "tokenizer", None)
             if tokenizer is not None:
                 chunk_options["tokenizer"] = tokenizer
                 max_seq_length = getattr(active_embedder, "max_seq_length", None)
-                chunk_options["max_seq_length"] = (
-                    max_seq_length or MINILM_MAX_SEQUENCE_LENGTH
-                )
+                chunk_options["max_seq_length"] = max_seq_length or MINILM_MAX_SEQUENCE_LENGTH
 
         chunks: list[TextChunk] = active_chunker(knowledge_item.content, **chunk_options)
         desired = [
@@ -290,8 +272,6 @@ def index_knowledge_item(
 
         existing = _stored_chunks(session, knowledge_item.id)
         if _state(existing) == _state(desired):
-            # No new embeddings for unchanged content, but repair ownership on
-            # chunks created before authentication was introduced.
             changed = False
             for record in existing:
                 if record.user_id != knowledge_item.user_id:
@@ -303,9 +283,7 @@ def index_knowledge_item(
         else:
             vectors = embed_texts([chunk.text for chunk in chunks], embedder=active_embedder)
             session.execute(
-                delete(KnowledgeChunk).where(
-                    KnowledgeChunk.knowledge_item_id == knowledge_item.id
-                )
+                delete(KnowledgeChunk).where(KnowledgeChunk.knowledge_item_id == knowledge_item.id)
             )
             if desired:
                 session.add_all(desired)

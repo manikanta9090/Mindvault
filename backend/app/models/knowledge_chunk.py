@@ -1,7 +1,8 @@
-"""ORM model for a chunk of a saved knowledge item.
+﻿"""ORM model for a chunk of a saved knowledge item.
 
-This module defines persistence only. Chunking, embeddings, and vector storage
-belong to later phases; this table records the state each chunk is in.
+This module defines persistence only. The chunk text and metadata live in SQL.
+The embedding vector is stored in PostgreSQL via pgvector (or as JSON in the
+SQLite test/dev fallback) so semantic search does not require local ChromaDB.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from sqlalchemy import (
+    JSON,
     DateTime,
     Enum,
     ForeignKey,
@@ -25,11 +27,24 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.models.knowledge_item import KnowledgeItem
+from app.services.embeddings import EMBEDDING_DIMENSION
 
 CONTENT_HASH_MAX_LENGTH = 64
 EMBEDDING_MODEL_MAX_LENGTH = 128
 CHROMA_ID_MAX_LENGTH = 512
 STATUS_MAX_LENGTH = 16
+
+
+def _embedding_column_type() -> object:
+    """Use pgvector on PostgreSQL and JSON on SQLite/test backends."""
+
+    try:
+        from pgvector.sqlalchemy import Vector
+
+        return Vector(EMBEDDING_DIMENSION).with_variant(JSON(), "sqlite")
+    except Exception:
+        # Keeps imports/tests working even if pgvector isn't installed yet.
+        return JSON()
 
 
 class ChunkStatus(StrEnum):
@@ -72,7 +87,10 @@ class KnowledgeChunk(Base):
         nullable=True,
     )
     dimension: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Legacy stable ID retained for idempotency/debugging; semantic search uses
+    # the embedding column.
     chroma_id: Mapped[str | None] = mapped_column(String(CHROMA_ID_MAX_LENGTH), nullable=True)
+    embedding: Mapped[list[float] | None] = mapped_column(_embedding_column_type(), nullable=True)
     status: Mapped[ChunkStatus] = mapped_column(
         Enum(
             ChunkStatus,

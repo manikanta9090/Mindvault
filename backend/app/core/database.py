@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -110,11 +110,45 @@ def _apply_sqlite_migrations(connection: Connection) -> None:
         )
 
 
+def _apply_postgres_migrations(connection: Connection) -> None:
+    """Make existing PostgreSQL tables compatible without destroying data.
+
+    The project may be pointed at a Supabase/PostgreSQL database that was
+    created manually. We only add missing additive structures.
+    """
+
+    if connection.dialect.name != "postgresql":
+        return
+
+    inspector = inspect(connection)
+    tables = set(inspector.get_table_names())
+
+    # Required for vector(384) columns on Supabase/PostgreSQL.
+    connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+
+    if "knowledge_chunks" not in tables:
+        return
+
+    columns = {column["name"] for column in inspector.get_columns("knowledge_chunks")}
+    if "embedding" not in columns:
+        connection.execute(
+            text("ALTER TABLE knowledge_chunks ADD COLUMN embedding vector(384)")
+        )
+
+    # Helpful for per-user candidate filtering; not destructive.
+    connection.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_knowledge_chunks_user_status "
+            "ON knowledge_chunks (user_id, status)"
+        )
+    )
+
+
 def init_db(target: Database | None = None) -> None:
-    """Explicitly create the database file and all registered model tables.
+    """Explicitly create/prepare the configured database.
 
     Called from the application lifespan, not at import time. New tables are
-    created automatically; additive SQLite columns are migrated in place.
+    created automatically; additive migrations are applied where safe.
     """
 
     active = target if target is not None else database
@@ -124,8 +158,12 @@ def init_db(target: Database | None = None) -> None:
     import app.models  # noqa: F401
 
     with active.engine.begin() as connection:
+        if connection.dialect.name == "postgresql":
+            # Ensure extension exists before metadata create for vector columns.
+            connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         Base.metadata.create_all(bind=connection)
         _apply_sqlite_migrations(connection)
+        _apply_postgres_migrations(connection)
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:

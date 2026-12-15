@@ -1,4 +1,4 @@
-"""Phase 4.5A tests for automatic indexing during note and URL ingestion."""
+﻿"""Phase 4.5A tests for automatic indexing during note and URL ingestion."""
 
 from __future__ import annotations
 
@@ -85,7 +85,8 @@ def test_note_ingestion_automatically_indexes_and_enables_query(tmp_path: Path) 
         assert len(chunks) == 1
         assert chunks[0].status is ChunkStatus.INDEXED
         assert chunks[0].chroma_id
-        assert app.state.vector_store.count() == 1
+        with app.state.database.session_factory() as s:
+            assert app.state.vector_store.count(session=s) == 1
 
         query = client.post("/query", json={"question": "What did I save about Node.js?"})
         assert query.status_code == 200
@@ -124,7 +125,8 @@ def test_url_ingestion_automatically_indexes_with_original_metadata(
         assert payload["source_url"] == source_url
         assert payload["indexing_status"] == "indexed"
         assert payload["indexed_chunk_count"] == 1
-        assert app.state.vector_store.count() == 1
+        with app.state.database.session_factory() as s:
+            assert app.state.vector_store.count(session=s) == 1
 
         query = client.post("/query", json={"question": "What did I save about ChromaDB?"})
         assert query.status_code == 200
@@ -149,7 +151,7 @@ def test_embedding_failure_preserves_item_and_reports_indexing_failure(tmp_path:
                 "source_type": "NOTE",
             },
         )
-        vector_count = app.state.vector_store.count()
+        with app.state.database.session_factory() as s: vector_count = app.state.vector_store.count(session=s)
 
     assert response.status_code == 201
     payload = response.json()
@@ -198,7 +200,8 @@ def test_chromadb_failure_preserves_item_and_pending_chunks(tmp_path: Path) -> N
         assert chunks[0].status is ChunkStatus.PENDING
         assert chunks[0].chroma_id is None
         assert failing_store.upsert_calls == 1
-        assert failing_store.inner.count() == 0
+        with app.state.database.session_factory() as s:
+            assert failing_store.inner.count(session=s) == 0
 
         query = client.post("/query", json={"question": "ChromaDB"})
         assert query.status_code == 200
@@ -240,7 +243,8 @@ def test_chromadb_failure_retry_is_idempotent(tmp_path: Path) -> None:
         assert len(chunks) == 1
         assert all(chunk.status is ChunkStatus.INDEXED for chunk in chunks)
         assert _stored_chunks(app)[0].id == chunks[0].id
-        assert real_store.count() == 1
+        with app.state.database.session_factory() as s:
+            assert real_store.count(session=s) == 1
 
         with app.state.database.session_factory() as session:
             repeated = index_knowledge_item(
@@ -254,7 +258,8 @@ def test_chromadb_failure_retry_is_idempotent(tmp_path: Path) -> None:
         assert [chunk.id for chunk in repeated] == [chunk.id for chunk in chunks]
         assert all(chunk.chroma_id for chunk in repeated)
         assert len(_stored_chunks(app)) == 1
-        assert real_store.count() == 1
+        with app.state.database.session_factory() as s:
+            assert real_store.count(session=s) == 1
 
 
 def test_missing_vector_store_preserves_item_without_crashing(tmp_path: Path) -> None:
@@ -281,3 +286,5 @@ def test_missing_vector_store_preserves_item_without_crashing(tmp_path: Path) ->
         assert payload["indexed_chunk_count"] is None
         assert len(_stored_items(app)) == 1
         assert _stored_chunks(app) == []
+
+

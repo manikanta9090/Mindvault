@@ -1,10 +1,8 @@
-"""Semantic retrieval over stored chunk vectors.
+﻿"""Semantic retrieval over stored chunk vectors.
 
-This service is intentionally independent of HTTP routes. Callers pass a
-lifetime-owned :class:`~app.services.vector_store.VectorStore` and a SQL
-session; results are validated against SQLite before being returned, so the
-database remains the source of truth even if ChromaDB still holds an obsolete
-or orphaned vector.
+The SQL database is the source of truth. Candidate vectors are searched in SQL
+(pgvector on PostgreSQL; Python cosine fallback on SQLite tests), then validated
+against chunk/item ownership and status before being returned.
 """
 
 from __future__ import annotations
@@ -19,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
-from app.models import ChunkStatus, KnowledgeChunk, KnowledgeItem, ItemStatus, SourceType
+from app.models import ChunkStatus, ItemStatus, KnowledgeChunk, KnowledgeItem, SourceType
 from app.services.embeddings import (
     EMBEDDING_DIMENSION,
     EMBEDDING_MODEL_NAME,
@@ -67,7 +65,7 @@ class RetrievalResult:
 
 
 def _as_int(value: Any) -> int | None:
-    """Convert Chroma metadata to an integer when possible."""
+    """Convert metadata to an integer when possible."""
 
     try:
         return int(value)
@@ -107,14 +105,14 @@ def _validate_hits(
             continue
         if metadata.get("content_hash") != chunk.content_hash:
             continue
-        if _as_int(metadata.get("dimension")) != EMBEDDING_DIMENSION:
+        metadata_dimension = _as_int(metadata.get("dimension"))
+        if metadata_dimension is not None and metadata_dimension != EMBEDDING_DIMENSION:
             continue
 
         item = session.get(KnowledgeItem, chunk.knowledge_item_id)
         if item is None or item.status is not ItemStatus.COMPLETED:
             continue
-        # SQL remains the authoritative isolation boundary even if Chroma
-        # metadata is stale or a vector was written by older code.
+        # SQL remains the authoritative isolation boundary.
         if user_id is not None and (
             chunk.user_id != user_id or item.user_id != user_id
         ):
@@ -153,11 +151,11 @@ def retrieve_chunks(
     top_k: int | None = None,
     settings: Settings | None = None,
 ) -> list[RetrievalResult]:
-    """Return up to ``top_k`` validated chunks ranked by Chroma distance.
+    """Return up to ``top_k`` validated chunks ranked by vector distance.
 
     The question is embedded with the same MiniLM embedding service used for
     indexing. Empty questions return no results, and invalid ``top_k`` values
-    raise :class:`RetrievalError` rather than querying the vector store.
+    raise :class:`RetrievalError`.
     """
 
     if not question or not question.strip():
@@ -171,17 +169,17 @@ def retrieve_chunks(
         )
 
     query_vector = embed_texts([question], embedder=embedder)[0]
-    total = vector_store.count()
+    total = vector_store.count(session=session)
     if total == 0:
         return []
 
-    # Over-fetch so stale vectors do not silently reduce a full result set.
-    where = {"user_id": str(user_id)} if user_id is not None else None
+    # Over-fetch so stale/invalid rows do not silently reduce a full result set.
+    where = {"user_id": user_id} if user_id is not None else None
     limit = min(max(active_top_k, 10), total)
     while True:
         validated = _validate_hits(
             session,
-            vector_store.query(query_vector, n_results=limit, where=where),
+            vector_store.query(query_vector, n_results=limit, where=where, session=session),
             user_id=user_id,
         )
         if len(validated) >= active_top_k or limit >= total:

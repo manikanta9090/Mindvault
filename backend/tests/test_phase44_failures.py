@@ -70,12 +70,14 @@ def test_embedding_failure_rolls_back_and_recovers(tmp_path: Path) -> None:
 
         with app.state.database.session_factory() as session:
             assert session.scalars(select(KnowledgeChunk)).all() == []
-        assert app.state.vector_store.count() == 0
+        with app.state.database.session_factory() as s:
+            assert app.state.vector_store.count(session=s) == 0
 
         app.state.embedder = embedder
         recovered = index_item(app, item_id, embedder)
         assert all(chunk.status is ChunkStatus.INDEXED for chunk in recovered)
-        assert app.state.vector_store.count() == 1
+        with app.state.database.session_factory() as s:
+            assert app.state.vector_store.count(session=s) == 1
 
 
 def test_chroma_write_failure_and_retry_keep_sqlite_and_chroma_consistent(tmp_path: Path) -> None:
@@ -102,13 +104,15 @@ def test_chroma_write_failure_and_retry_keep_sqlite_and_chroma_consistent(tmp_pa
         assert pending
         assert all(chunk.status is ChunkStatus.PENDING for chunk in pending)
         assert all(chunk.chroma_id is None for chunk in pending)
-        assert failing_store.inner.count() == 0
+        with app.state.database.session_factory() as s:
+            assert failing_store.inner.count(session=s) == 0
 
         app.state.vector_store = failing_store.inner
         retried = index_item(app, item_id, embedder)
         assert [chunk.id for chunk in retried] == [chunk.id for chunk in pending]
         assert all(chunk.status is ChunkStatus.INDEXED for chunk in retried)
-        assert app.state.vector_store.count() == 1
+        with app.state.database.session_factory() as s:
+            assert app.state.vector_store.count(session=s) == 1
 
         with app.state.database.session_factory() as session:
             hits = retrieve_chunks(
@@ -224,3 +228,4 @@ def test_startup_and_shutdown_succeed_without_groq_credentials(tmp_path: Path) -
         ).status_code == 201
 
     assert app.state.vector_store is None
+

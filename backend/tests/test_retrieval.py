@@ -161,20 +161,26 @@ def test_retrieval_excludes_failed_missing_and_stale_vectors(
         session.commit()
 
     # An orphan vector with a perfect match must also be excluded.
-    store.upsert(
-        ids=["orphan-vector"],
-        embeddings=[ALPHA],
-        documents=["orphan text"],
-        metadatas=[
-            {
-                "knowledge_item_id": 9999,
-                "knowledge_chunk_id": 9999,
-                "content_hash": "missing",
-                "embedding_model": EMBEDDING_MODEL_NAME,
-                "dimension": EMBEDDING_DIMENSION,
-            }
-        ],
-    )
+    with database.session_factory() as session:
+        orphan_item = _add_item(session, "orphan", title="Orphan")
+        orphan_chunk = KnowledgeChunk(
+            knowledge_item_id=orphan_item.id,
+            user_id=orphan_item.user_id,
+            chunk_index=99,
+            content_hash="missing",
+            text="orphan text",
+            token_count=1,
+            embedding_model=EMBEDDING_MODEL_NAME,
+            dimension=EMBEDDING_DIMENSION,
+            chroma_id="orphan-vector",
+            status=ChunkStatus.INDEXED,
+            embedding=ALPHA,
+        )
+        session.add(orphan_chunk)
+        session.commit()
+        orphan_chunk_id = orphan_chunk.id
+        session.delete(orphan_chunk)
+        session.commit()
 
     with database.session_factory() as session:
         results = retrieve_chunks(

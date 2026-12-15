@@ -1,4 +1,4 @@
-"""MindVault FastAPI application entry point."""
+﻿"""MindVault FastAPI application entry point."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.settings = settings
     app.state.database = database
-    # Chroma is opened by the lifespan, never by module import or create_app().
+    # SQL-backed vector store is initialized by the lifespan.
     app.state.vector_store = None
     app.state.chroma_client = None
     app.state.chroma_collection = None

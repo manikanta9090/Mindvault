@@ -1,4 +1,4 @@
-"""Environment-based application configuration.
+﻿"""Environment-based application configuration.
 
 The only secret held here is the optional Groq key, stored as ``SecretStr`` and
 excluded from ``repr``/serialization. No endpoint returns ``Settings``.
@@ -24,6 +24,8 @@ _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 # backend/app/core/config.py -> backend/app/core -> app -> backend -> repository root.
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DATABASE_URL = "sqlite:///./storage/mindvault.db"
+# Kept for backward-compatible settings/env parsing; vector search now uses the
+# SQL database (pgvector on PostgreSQL) instead of a local Chroma directory.
 DEFAULT_CHROMA_PATH = "./storage/chroma"
 DEFAULT_CHROMA_COLLECTION = "mindvault_chunks"
 DEFAULT_RETRIEVAL_TOP_K = 8
@@ -52,6 +54,31 @@ def _resolve_path(value: str | Path) -> Path:
 
     path = Path(value)
     return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
+
+
+def _normalize_database_url(value: str) -> str:
+    """Normalize supported database URLs without mangling secrets.
+
+    - Relative SQLite paths are anchored to the repository root.
+    - PostgreSQL URLs are normalized to the installed psycopg v3 driver when
+      no explicit driver is supplied (``postgres://``/``postgresql://``).
+    - Other URLs are returned unchanged.
+    """
+
+    raw = value.strip()
+    parts = urlsplit(raw)
+    scheme = parts.scheme.lower()
+
+    if scheme.startswith("sqlite"):
+        return _resolve_sqlite_url(raw)
+
+    if scheme in {"postgres", "postgresql"}:
+        return "postgresql+psycopg://" + raw.split("://", 1)[1]
+    if scheme == "postgresql+psycopg":
+        return raw
+    if scheme.startswith("postgresql+"):
+        return raw
+    return raw
 
 
 def _resolve_sqlite_url(value: str) -> str:
@@ -152,9 +179,9 @@ class Settings(BaseModel):
 
     @field_validator("database_url", mode="before")
     @classmethod
-    def _normalize_database_url(cls, value: object) -> object:
+    def _normalize_database_url_value(cls, value: object) -> object:
         if isinstance(value, str):
-            return _resolve_sqlite_url(value)
+            return _normalize_database_url(value)
         return value
 
     @field_validator("chroma_path", mode="before")

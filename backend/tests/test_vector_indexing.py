@@ -1,4 +1,4 @@
-"""Tests for SQLite-backed vector indexing into persistent ChromaDB storage."""
+﻿"""Tests for SQL-backed vector indexing (pgvector/SQLite fallback)."""
 
 from __future__ import annotations
 
@@ -12,14 +12,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.database import Database, create_database, init_db
-from app.models import ChunkStatus, KnowledgeChunk, KnowledgeItem, ItemStatus, SourceType
+from app.models import ChunkStatus, ItemStatus, KnowledgeChunk, KnowledgeItem, SourceType
 from app.services.embeddings import EMBEDDING_DIMENSION
 from app.services.indexing import index_knowledge_item
-from app.services.vector_store import (
-    VectorStore,
-    VectorStoreError,
-    stable_chroma_id,
-)
+from app.services.vector_store import VectorStore, VectorStoreError, stable_chroma_id
 
 
 @pytest.fixture
@@ -135,21 +131,13 @@ def test_indexing_stores_vectors_and_marks_chunks_indexed(
         for index, chunk in enumerate(chunks)
     ]
     assert embedder.calls == [["one two three four", "four five six"]]
-    assert store.count() == 2
-
-    records = store.collection.get(
-        ids=[chunk.chroma_id for chunk in chunks],
-        include=["documents", "metadatas"],
-    )
-    assert records["documents"] == ["one two three four", "four five six"]
-    assert records["metadatas"][0]["knowledge_item_id"] == item_id
-    assert records["metadatas"][0]["knowledge_chunk_id"] == chunks[0].id
-    assert records["metadatas"][0]["chunk_index"] == 0
-    assert records["metadatas"][0]["content_hash"] == chunks[0].content_hash
-    assert records["metadatas"][0]["title"] == "Indexed note"
-    assert records["metadatas"][0]["source_type"] == "NOTE"
-    assert records["metadatas"][0]["item_status"] == "COMPLETED"
-    assert records["metadatas"][0]["dimension"] == EMBEDDING_DIMENSION
+    with database.session_factory() as session:
+        assert store.count(session=session) == 2
+        rows = list(session.scalars(select(KnowledgeChunk).order_by(KnowledgeChunk.chunk_index)).all())
+        assert rows[0].embedding is not None
+        assert rows[0].knowledge_item_id == item_id
+        assert rows[0].content_hash == chunks[0].content_hash
+        assert rows[0].dimension == EMBEDDING_DIMENSION
 
     stored = _stored(database, item_id)
     assert all(row.status is ChunkStatus.INDEXED for row in stored)
@@ -178,8 +166,8 @@ def test_repeated_vector_indexing_is_idempotent(
     assert [chunk.chroma_id for chunk in second] == original_chroma_ids
     assert [chunk.updated_at for chunk in second] == original_updated
     assert all(chunk.status is ChunkStatus.INDEXED for chunk in second)
-    assert store.count() == 2
-    # Unchanged content is neither re-embedded nor re-upserted into Chroma.
+    with database.session_factory() as session:
+        assert store.count(session=session) == 2
     assert embedder.calls == [["one two three four", "four five six"]]
 
 
@@ -202,9 +190,11 @@ def test_changed_content_replaces_vectors_and_removes_stale_ids(
 
     assert [chunk.text for chunk in second] == ["brand new content"]
     assert all(chunk.status is ChunkStatus.INDEXED for chunk in second)
-    assert store.count() == 1
-    assert set(store.collection.get(include=[])["ids"]) != set(old_ids)
-    assert store.collection.get(include=[])["ids"] == [second[0].chroma_id]
+    with database.session_factory() as session:
+        assert store.count(session=session) == 1
+        ids = store.item_vector_ids(item_id, session=session)
+    assert set(ids) != set(old_ids)
+    assert ids == [second[0].chroma_id]
     assert [row.text for row in _stored(database, item_id)] == ["brand new content"]
 
 
@@ -224,7 +214,8 @@ def test_failed_vector_write_keeps_chunks_pending_and_retry_has_no_duplicates(
     assert len(pending) == 2
     assert all(chunk.status is ChunkStatus.PENDING for chunk in pending)
     assert all(chunk.chroma_id is None for chunk in pending)
-    assert store.count() == 0
+    with database.session_factory() as session:
+        assert store.count(session=session) == 0
 
     with database.session_factory() as session:
         retried = index_knowledge_item(
@@ -234,10 +225,9 @@ def test_failed_vector_write_keeps_chunks_pending_and_retry_has_no_duplicates(
     assert failing.upsert_calls == 1
     assert all(chunk.status is ChunkStatus.INDEXED for chunk in retried)
     assert [chunk.id for chunk in retried] == [chunk.id for chunk in pending]
-    assert store.count() == 2
-    assert set(store.collection.get(include=[])["ids"]) == {
-        chunk.chroma_id for chunk in retried
-    }
+    with database.session_factory() as session:
+        assert store.count(session=session) == 2
+        assert set(store.item_vector_ids(item_id, session=session)) == {chunk.chroma_id for chunk in retried}
 
 
 def test_pending_chunks_are_completed_without_rewriting_sql(
@@ -245,9 +235,7 @@ def test_pending_chunks_are_completed_without_rewriting_sql(
 ) -> None:
     with database.session_factory() as session:
         item = _add_item(session)
-        chunks = index_knowledge_item(
-            session, item.id, settings=settings, embedder=IndexedEmbedder()
-        )
+        chunks = index_knowledge_item(session, item.id, settings=settings, embedder=IndexedEmbedder())
         original_ids = [chunk.id for chunk in chunks]
         item_id = item.id
 
@@ -258,4 +246,5 @@ def test_pending_chunks_are_completed_without_rewriting_sql(
 
     assert [chunk.id for chunk in completed] == original_ids
     assert all(chunk.status is ChunkStatus.INDEXED for chunk in completed)
-    assert store.count() == 2
+    with database.session_factory() as session:
+        assert store.count(session=session) == 2

@@ -1,4 +1,4 @@
-"""Focused ORM tests for the knowledge chunk model."""
+﻿"""Focused ORM tests for the knowledge chunk model."""
 
 from __future__ import annotations
 
@@ -76,6 +76,7 @@ def test_init_db_creates_knowledge_chunks_table(database: Database) -> None:
         "embedding_model",
         "dimension",
         "chroma_id",
+        "embedding",
         "status",
         "created_at",
         "updated_at",
@@ -384,3 +385,4 @@ def test_multiple_chunks_belong_to_one_knowledge_item(database: Database) -> Non
         assert [chunk.token_count for chunk in stored] == [3, 4, 5]
         assert {chunk.knowledge_item_id for chunk in stored} == {item_id}
         assert all(chunk.knowledge_item.id == item_id for chunk in stored)
+
