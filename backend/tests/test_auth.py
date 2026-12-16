@@ -137,6 +137,21 @@ def test_login_sets_a_fresh_session(anonymous_client: TestClient) -> None:
     assert anonymous_client.get("/auth/me").status_code == 200
 
 
+def test_signup_logout_login_with_same_credentials(anonymous_client: TestClient) -> None:
+    registered = _register(anonymous_client, email="person@example.com")
+    assert anonymous_client.get("/auth/me").status_code == 200
+
+    logout = anonymous_client.post("/auth/logout")
+    assert logout.status_code == 204
+    anonymous_client.cookies.clear()
+    assert anonymous_client.get("/auth/me").status_code == 401
+
+    logged_in = login(anonymous_client, email="person@example.com", password=TEST_PASSWORD)
+    assert logged_in["id"] == registered["id"]
+    assert logged_in["email"] == "person@example.com"
+    assert anonymous_client.get("/auth/me").status_code == 200
+
+
 def test_logout_revokes_the_server_session_even_if_the_cookie_is_replayed(
     anonymous_client: TestClient,
 ) -> None:
