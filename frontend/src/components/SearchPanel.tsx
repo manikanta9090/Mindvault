@@ -98,6 +98,8 @@ export function SearchPanel({
       <div className="relative mt-6">
         <SearchIcon className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-faint" />
         <input
+          id="vault-search"
+          name="search"
           type="search"
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
