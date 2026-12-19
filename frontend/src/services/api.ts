@@ -110,7 +110,7 @@ export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localh
 )
 
 interface RequestOptions {
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
   params?: object
 }
@@ -197,6 +197,8 @@ export function describeApiError(error: unknown, fallback = 'Something went wron
 }
 
 const CSRF_COOKIE_NAME = 'mindvault_csrf'
+const CSRF_HEADER_NAME = 'X-CSRF-Token'
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 function readCsrfToken(): string | null {
   const prefix = `${CSRF_COOKIE_NAME}=`
@@ -226,10 +228,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json'
   }
-  if (method !== 'GET') {
+  if (!SAFE_METHODS.has(method)) {
     const csrfToken = readCsrfToken()
     if (csrfToken) {
-      headers['X-CSRF-Token'] = csrfToken
+      headers[CSRF_HEADER_NAME] = csrfToken
     }
   }
 
@@ -240,6 +242,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       headers,
       // HttpOnly session cookies must be sent on every request, including
       // cross-origin development between localhost:5173 and localhost:8000.
+      // Keep this explicit (do not allow overrides) so cross-site auth works.
       credentials: 'include',
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
     })
